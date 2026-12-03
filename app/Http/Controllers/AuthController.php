@@ -9,36 +9,29 @@ use Illuminate\Support\Facades\Hash;
 
 class AuthController extends Controller
 {
-    // PROSES REGISTER (Simpan ke DB -> Langsung ke Home)
+    // PROSES REGISTER
     public function registerProcess(Request $request)
     {
-        // Validasi input
         $request->validate([
-            'name'     => 'required|string|max:255',
+            'name' => 'required|string|max:255',
             'username' => 'required|string|unique:users,username',
-            'email'    => 'required|email|unique:users,email',
+            'email' => 'required|email|unique:users,email|ends_with:@smkwikrama.sch.id',
             'password' => 'required|min:6',
+        ], [
+            'email.ends_with' => 'Siswa wajib menggunakan email sekolah @smkwikrama.sch.id!',
         ]);
 
-        // Validasi email siswa Wikrama
-        if (!str_ends_with($request->email, '@smkwikrama.sch.id')) {
-            return back()->withErrors(['email' => 'Siswa wajib menggunakan email @smkwikrama.sch.id!'])->withInput();
-        }
-
-        // 1. Simpan data ke Database (Password di-hash acak)
         $user = User::create([
-            'name'     => $request->name,
+            'name' => $request->name,
             'username' => $request->username,
-            'email'    => $request->email,
+            'email' => $request->email,
             'password' => Hash::make($request->password),
-            'role'     => 'siswa',
+            'role' => 'siswa',
         ]);
 
-        // 2. Auto-login akun yang baru didaftarkan
         Auth::login($user);
         $request->session()->regenerate();
 
-        // 3. Langsung lempar balik ke Halaman Home
         return redirect('/');
     }
 
@@ -46,11 +39,13 @@ class AuthController extends Controller
     public function loginProcess(Request $request)
     {
         $request->validate([
-            'login'    => 'required',
+            'login' => 'required',
             'password' => 'required',
         ]);
 
-        $fieldType = filter_var($request->login, FILTER_VALIDATE_EMAIL) ? 'email' : 'username';
+        $fieldType = filter_var($request->login, FILTER_VALIDATE_EMAIL)
+            ? 'email'
+            : 'username';
 
         $credentials = [
             $fieldType => $request->login,
@@ -58,25 +53,41 @@ class AuthController extends Controller
         ];
 
         if (Auth::attempt($credentials)) {
+            $request->session()->regenerate();
+
             $user = Auth::user();
 
-            // Jika yang login ternyata Admin, cegah masuk ke area siswa
+            // Jika Admin, arahkan ke Dashboard Admin
             if ($user->role === 'admin') {
-                Auth::logout();
-                return back()->withErrors(['login' => 'Akun Admin tidak diizinkan masuk dari sini!']);
+                return redirect()->route('admin.dashboard');
             }
 
-            $request->session()->regenerate();
-            return redirect('/');
+            // Jika Siswa, arahkan ke Halaman Siswa
+            if ($user->role === 'siswa') {
+                if ($user->hasActiveTemporaryAdminAccess()) {
+                    return redirect()->route('admin.stok');
+                }
+
+                return redirect('/');
+            }
+
+            Auth::logout();
+
+            return back()->withErrors([
+                'login' => 'Role akun tidak dikenali!',
+            ]);
         }
 
-        return back()->withErrors(['login' => 'Username/Email atau Password salah!']);
+        return back()->withErrors([
+            'login' => 'Username/Email atau Password salah!',
+        ]);
     }
 
     // PROSES LOGOUT
     public function logout(Request $request)
     {
         Auth::logout();
+
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
